@@ -1,0 +1,11 @@
+[package]
+name = "hyprrotate"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+clap = { version = "4.5.29", features = ["derive"] }
+futures-lite = "2.6.0"
+hyprland = "0.4.0-beta.1"
+tokio = "1.43.0"
+zbus = "5.5.0"
