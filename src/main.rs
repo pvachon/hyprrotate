@@ -1,11 +1,12 @@
-use hyprland::data::{Monitor, Monitors};
+use hyprland::data::Monitors;
 use hyprland::keyword::Keyword;
-use hyprland::shared::{HyprData, HyprDataActive};
+use hyprland::shared::HyprData;
 
 use zbus::{Connection, proxy};
 use futures_lite::stream::StreamExt;
 use clap::Parser;
 
+/// Create a proxy to access access the accelerometer status
 #[proxy(
     interface = "net.hadess.SensorProxy",
     default_service = "net.hadess.SensorProxy",
@@ -27,18 +28,21 @@ trait Sensor {
     fn accelerometer_tilt(&self) -> zbus::Result<String>;
 }
 
+/// Enum to carry around orientation as read from the accelerometer
+/// for various purposes.
 #[derive(Debug, Copy, Clone)]
 enum Orientation {
-    Normal = 0,
-    LeftUp = 1,
-    BottomUp = 2,
-    RightUp = 3,
+    LeftUp = 0,
+    BottomUp = 1,
+    RightUp = 2,
+    Normal = 3,
     Undefined = 4,
 }
 
 impl Orientation {
     /// Given a string from SensorProxy, convert it to an enum we can act on
     fn new(raw : &str) -> Orientation {
+        println!("Orientation: {}", raw);
         match raw {
             "normal" => Orientation::Normal,
             "bottom-up" => Orientation::BottomUp,
@@ -57,23 +61,26 @@ struct Args {
     #[arg(num_args(0..), long)]
     screens: Vec<String>,
 
-    /// Zero or more touch devices to rotate
+    /// Rotate the touch device. It doesn't look like hyprland has the notion of
+    /// more than one, yet
     #[arg(long)]
     touch: bool,
 
-    #[arg(num_args(0..), long)]
     /// Tablet devices to rotate
+    #[arg(num_args(0..), long)]
     tablets: Vec<String>,
 }
 
-async fn update_display(display: &str, orient: &Orientation) -> Result<(), String> {
-    println!("Rotating display {} to orientation {:?}", display, orient);
+/// Trigger a display orientation update
+async fn update_display(display: &String, orient: &Orientation) -> Result<(), String> {
+    println!("Rotating display {} to orientation {:?} ({})", display, orient, *orient as u32);
 
     Keyword::set("monitor", format!("{},transform,{}", display, *orient as u32)).map_err(|e| e.to_string())?;
 
     Ok(())
 }
 
+/// Trigger a touch device orientation update
 async fn update_touch_device(orient: &Orientation) -> Result<(), String> {
 
     println!("Rotating touch device to orientation {:?}", orient);
@@ -83,9 +90,9 @@ async fn update_touch_device(orient: &Orientation) -> Result<(), String> {
     Ok(())
 }
 
-async fn update_all(args: &Args, orient: &Orientation) -> Result<(), String> {
-    for screen in args.screens.iter() {
-        update_display(&screen, &orient).await?;
+async fn update_all(args: &Args, mon_ids: &Vec<String>, orient: &Orientation) -> Result<(), String> {
+    for mon_id in mon_ids.iter() {
+        update_display(&mon_id, &orient).await?;
     }
 
     if args.touch {
@@ -97,37 +104,51 @@ async fn update_all(args: &Args, orient: &Orientation) -> Result<(), String> {
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), String> {
+    // Parse CLI arguments
     let args = Args::parse();
 
+    // Create the proxy for the sensor DBus interface
     let conn = Connection::system().await.map_err(|e| e.to_string())?;
     let proxy = SensorProxy::new(&conn).await.map_err(|e| e.to_string())?;
 
-    println!("{:#?}", args);
+    let monitors = Monitors::get().map_err(|e| e.to_string())?;
 
-    println!("{:#?}", Monitor::get_active().map_err(|e| e.to_string())?);
-    println!("{:#?}", Monitors::get().map_err(|e| e.to_string())?);
-
-    println!("Attempting to claim accelerometer.");
+    // Get the initial orientation of the display
     proxy.claim_accelerometer().await.map_err(|e| e.to_string())?;
     let initial_orientation = Orientation::new(
         &proxy.accelerometer_orientation().await.map_err(|e| e.to_string())?);
 
-    update_all(&args, &initial_orientation).await.map_err(|e| e.to_string())?;
-
     println!("Initial orientation: {:?}", initial_orientation);
 
+    // Ensure the monitor(s) specified are real
+    let mon_ids_r : Result<Vec<String>, String> = args.screens.iter().map(|name| -> Result<String, String> {
+        match monitors.iter().find(|&monitor| monitor.name == *name) {
+            Some(v) => Ok(v.name.clone()),
+            _ => Err(format!("Unable to find display '{}'", name)),
+        }
+    }).collect();
 
+    let mon_ids = mon_ids_r?;
+
+    println!("Display mappings: {:?}", mon_ids);
+
+    // Force an initial update before we wait on accelerometer events
+    update_all(&args, &mon_ids, &initial_orientation).await.map_err(|e| e.to_string())?;
+
+    // Handle the input stream of accelerometer events
     let mut stream = proxy.receive_accelerometer_orientation_changed().await;
     while let Some(v) = stream.next().await {
         let orientation = match v.get().await {
+            // Convert the orientation to an enum, for sanity
             Ok(o) => Orientation::new(&o),
             _ => panic!("Unexpected Dbus message"),
         };
 
-        // Let Hyprland know the orientation changed
-        update_all(&args, &orientation).await.map_err(|e| e.to_string())?
+        // Let Hyprland know the orientation changed; update the display/digitizer
+        update_all(&args, &mon_ids, &orientation).await.map_err(|e| e.to_string())?
     }
 
+    // Clear our hold on the accelerometer
     proxy.release_accelerometer().await.map_err(|e| e.to_string())?;
 
     Ok(())
