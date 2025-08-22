@@ -1,3 +1,7 @@
+// hyprrotate - a simple tool to do display rotation
+// Copyright (c) 2025 Phil Vachon
+// See LICENSE in the source code distribution for license details
+
 use hyprland::data::Monitors;
 use hyprland::keyword::Keyword;
 use hyprland::shared::HyprData;
