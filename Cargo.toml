@@ -1,11 +1,16 @@
 [package]
 name = "hyprrotate"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
+description = "Rotate Hyprland outputs and touch input from an accelerometer"
+license = "MIT"
+repository = "https://github.com/pvachon/hyprrotate"
 
 [dependencies]
-clap = { version = "4.5.29", features = ["derive"] }
-futures-lite = "2.6.0"
-hyprland = "0.4.0-beta.1"
-tokio = "1.43.0"
-zbus = "5.5.0"
+clap = { version = "4.6", features = ["derive"] }
+futures-lite = "2.6"
+# No stable release exists yet; beta.3 is the newest published version.
+hyprland = "0.4.0-beta.3"
+# "signal" is needed to release the accelerometer claim on SIGTERM.
+tokio = { version = "1.53", features = ["rt", "macros", "signal", "time"] }
+zbus = "5.19"
