@@ -1,1 +1,5 @@
 /target
+/pkg/
+/src/target/
+*.pkg.tar.zst
+*.log
